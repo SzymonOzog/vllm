@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
+import json
 import multiprocessing
 from dataclasses import dataclass, replace
 from types import SimpleNamespace
@@ -14,7 +15,14 @@ from tests.kernels.moe.utils import (
     make_dummy_moe_config,
     make_test_weights,
 )
-from vllm.config import ParallelConfig, VllmConfig, set_current_vllm_config
+from tests.kernels.utils import torch_experts
+from vllm.config import (
+    KernelConfig,
+    ParallelConfig,
+    VllmConfig,
+    set_current_vllm_config,
+)
+from vllm.model_executor.layers.fused_moe import FusedMoEFactory
 from vllm.model_executor.layers.fused_moe.activation import MoEActivation
 from vllm.model_executor.layers.fused_moe.all2all_utils import (
     maybe_make_prepare_finalize,
@@ -50,6 +58,7 @@ from vllm.model_executor.layers.fused_moe.router.fused_topk_bias_router import (
 )
 from vllm.model_executor.layers.fused_moe.router.fused_topk_router import fused_topk
 from vllm.model_executor.layers.fused_moe.router.grouped_topk_router import grouped_topk
+from vllm.model_executor.layers.quantization.fp8 import Fp8Config
 from vllm.model_executor.layers.quantization.utils.flashinfer_utils import (
     rotate_weights_for_fi_trtllm_fp8_per_tensor_moe,
     swap_w13_to_w31,
@@ -70,6 +79,7 @@ from vllm.model_executor.layers.quantization.utils.quant_utils import (
 )
 from vllm.model_executor.models.llama4 import Llama4MoE
 from vllm.platforms import current_platform
+from vllm.utils.flashinfer import has_flashinfer_colonels_moe
 from vllm.utils.math_utils import next_power_of_2, round_up
 from vllm.utils.torch_utils import set_random_seed
 
@@ -1469,3 +1479,127 @@ def test_trtllm_mxfp8_moe_pads_intermediate(
         )
 
     check_accuracy(ref_output=reference, actual_output=output)
+
+
+@pytest.mark.parametrize(
+    "activation,fp8",
+    [
+        (MoEActivation.SILU, False),
+        (MoEActivation.RELU2_NO_MUL, False),
+        (MoEActivation.SILU, True),
+    ],
+)
+@torch.inference_mode()
+def test_colonels_routed_experts(activation, fp8, dist_init, workspace_init):
+    if not has_flashinfer_colonels_moe() or not (
+        current_platform.is_device_capability(90)
+        or (not fp8 and current_platform.is_device_capability(103))
+    ):
+        pytest.skip("Requires FlashInfer Colonels on a supported GPU")
+
+    set_random_seed(7)
+    config = VllmConfig(kernel_config=KernelConfig(moe_backend="flashinfer_colonels"))
+    e, h, i, k = 4, 512, 256, 2
+    block = [128, 128] if fp8 else None
+    quant_dtype = torch.float8_e4m3fn if fp8 else None
+    with set_current_vllm_config(config):
+        runner = FusedMoEFactory(
+            num_experts=e,
+            top_k=k,
+            hidden_size=h,
+            intermediate_size=i,
+            params_dtype=torch.bfloat16,
+            activation=activation.value,
+            quant_config=Fp8Config(weight_block_size=block) if fp8 else None,
+            ckpt_names=(
+                "gate_proj",
+                "down_proj",
+                "up_proj" if activation.is_gated else None,
+            ),
+            prefix="model.layers.0.mlp.experts",
+        )
+        layer = runner.routed_experts.cuda()
+        (_, w1, s1, _), (_, w2, s2, _) = make_test_weights(
+            e,
+            i,
+            h,
+            quant_dtype=quant_dtype,
+            block_shape=block,
+            make_gate=activation.is_gated,
+        )
+        layer.w13_weight.copy_(w1)
+        layer.w2_weight.copy_(w2)
+        if fp8:
+            # Distinct gate/up scales make an incorrect row permutation visible.
+            s1[:, : i // 128].mul_(0.25)
+            layer.w13_weight_scale_inv.copy_(s1)
+            layer.w2_weight_scale_inv.copy_(s2)
+        layer.quant_method.process_weights_after_loading(layer)
+        for m in (1, 33):
+            x = torch.randn(m, h, device="cuda", dtype=torch.bfloat16) / 4
+            scores, ids = torch.randn(m, e, device="cuda").softmax(-1).topk(k)
+            expected = torch_experts(
+                x,
+                w1,
+                w2,
+                scores,
+                ids,
+                activation=activation,
+                w1_scale=s1,
+                w2_scale=s2,
+                quant_dtype=quant_dtype,
+                block_shape=block,
+            )
+            actual = layer.forward_modular(x, scores, ids)
+            torch.testing.assert_close(
+                actual,
+                expected,
+                atol=0.005 if fp8 else 0.002,
+                rtol=0.05 if fp8 else 0.02,
+            )
+
+
+def test_colonels_autotune_after_memory_profiling(vllm_runner, tmp_path, monkeypatch):
+    from transformers import MixtralConfig
+
+    if not has_flashinfer_colonels_moe() or not (
+        current_platform.is_device_capability(90)
+        or current_platform.is_device_capability(103)
+    ):
+        pytest.skip("Requires FlashInfer Colonels on a supported GPU")
+
+    MixtralConfig(
+        architectures=["MixtralForCausalLM"],
+        num_hidden_layers=1,
+        hidden_size=512,
+        intermediate_size=256,
+        num_attention_heads=8,
+        num_key_value_heads=2,
+        num_local_experts=4,
+        num_experts_per_tok=2,
+        vocab_size=128,
+    ).save_pretrained(tmp_path)
+    monkeypatch.setenv("VLLM_FLASHINFER_AUTOTUNE_CACHE_DIR", str(tmp_path))
+    with vllm_runner(
+        str(tmp_path),
+        dtype="bfloat16",
+        load_format="dummy",
+        skip_tokenizer_init=True,
+        max_model_len=32,
+        max_num_batched_tokens=32,
+        max_num_seqs=1,
+        kv_cache_memory_bytes=64 << 20,
+        enforce_eager=True,
+        compilation_config={"mode": 0},
+        kernel_config={
+            "moe_backend": "flashinfer_colonels",
+            "enable_flashinfer_autotune": True,
+        },
+    ):
+        entries = (
+            json.loads(p.read_bytes()) for p in tmp_path.glob("v2/*/entries/*.json")
+        )
+        assert any(
+            e["key"].startswith("('moe_colonels_bf16',") and e["tactic"] != -1
+            for e in entries
+        )

@@ -37,6 +37,7 @@ logger = init_logger(__name__)
 
 class UnquantizedMoeBackend(Enum):
     FLASHINFER_TRTLLM = "FlashInfer TRTLLM"
+    FLASHINFER_COLONELS = "FlashInfer Colonels"
     FLASHINFER_CUTLASS = "FlashInfer CUTLASS"
     FLASHINFER_CUTEDSL = "FlashInfer CuTeDSL"
     AITER = "ROCm AITER"
@@ -131,6 +132,13 @@ def backend_to_kernel_cls(
 
         return [TrtLlmBf16ExpertsMonolithic, TrtLlmBf16ExpertsModular]
 
+    elif backend == UnquantizedMoeBackend.FLASHINFER_COLONELS:
+        from vllm.model_executor.layers.fused_moe.experts.flashinfer_colonels_moe import (  # noqa: E501
+            FlashInferColonelsExperts,
+        )
+
+        return [FlashInferColonelsExperts]
+
     elif backend == UnquantizedMoeBackend.FLASHINFER_CUTLASS:
         from vllm.model_executor.layers.fused_moe.experts.flashinfer_cutlass_moe import (  # noqa: E501
             FlashInferExperts,
@@ -204,6 +212,7 @@ def map_unquantized_backend(runner_backend: MoEBackend) -> UnquantizedMoeBackend
         "triton": UnquantizedMoeBackend.TRITON,
         "batched_triton": UnquantizedMoeBackend.BATCHED_TRITON,
         "flashinfer_trtllm": UnquantizedMoeBackend.FLASHINFER_TRTLLM,
+        "flashinfer_colonels": UnquantizedMoeBackend.FLASHINFER_COLONELS,
         "flashinfer_cutlass": UnquantizedMoeBackend.FLASHINFER_CUTLASS,
         "flashinfer_cutedsl": UnquantizedMoeBackend.FLASHINFER_CUTEDSL,
         "aiter": UnquantizedMoeBackend.AITER,
@@ -480,6 +489,15 @@ def convert_to_unquantized_kernel_format(
         w13_weight.is_shuffled = True
         w2_weight.is_shuffled = True
         return w13_weight, w2_weight
+
+    elif unquantized_backend == UnquantizedMoeBackend.FLASHINFER_COLONELS:
+        from vllm.model_executor.layers.fused_moe.experts.flashinfer_colonels_moe import (  # noqa: E501
+            prepare_colonels_weights,
+        )
+
+        _zero_intermediate_padding(moe_config, w13_weight, w2_weight)
+        view = prepare_colonels_weights(moe_config.activation, w13_weight, w2_weight)
+        return view["w1"], view["w2"]
 
     elif unquantized_backend == UnquantizedMoeBackend.FLASHINFER_CUTLASS:
         if moe_config.is_act_and_mul:

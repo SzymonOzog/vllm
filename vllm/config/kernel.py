@@ -133,6 +133,7 @@ InTreeMoEBackend = Literal[
     "deep_gemm_mega_moe",
     "cutlass",
     "flashinfer_trtllm",
+    "flashinfer_colonels",
     "flashinfer_cutlass",
     "flashinfer_cutedsl",
     "flashinfer_moe_ep_cutedsl",
@@ -421,6 +422,8 @@ class KernelConfig:
       NVFP4 or BF16 experts on SM100, or MXFP4 or 128x128 block-FP8 on SM90
     - "cutlass": Use vLLM CUTLASS kernels
     - "flashinfer_trtllm": Use FlashInfer with TRTLLM-GEN kernels
+    - "flashinfer_colonels": Use FlashInfer Colonels for BF16 on SM90/SM103
+      or 128x128 block-FP8 on SM90. Requires FlashInfer with Colonels support.
     - "flashinfer_cutlass": Use FlashInfer with CUTLASS kernels
     - "flashinfer_cutedsl": Use FlashInfer with CuteDSL kernels (NVFP4, and
       MXFP8 with `--all2all-backend deepep_low_latency` or `nixl_ep`, on

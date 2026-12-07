@@ -94,6 +94,8 @@ explicit AITER MoE request (`--moe-backend aiter` or
 
 As with the backends, some experts support applying topk weights on the input activations. The entries in the column in this table only apply to the non-modular experts.
 
+Select Colonels with `--moe-backend flashinfer_colonels` using a FlashInfer build that includes [flashinfer-ai/flashinfer#9662](https://github.com/flashinfer-ai/flashinfer/pull/9662) and matching kernel artifacts.
+
 Most experts flavors include an equivalent modular interface which will be a subclass of `FusedMoEExpertsModular`.
 
 To be used with a particular `FusedMoEPrepareAndFinalizeModular` subclass, MoE kernels must have compatible activation formats, quantization types and quantization formats.
@@ -106,6 +108,7 @@ To be used with a particular `FusedMoEPrepareAndFinalizeModular` subclass, MoE k
 | cutlass_fp4 | standard,</br>batched | nvfp4 | A,T | silu | Y | Y | [`CutlassExpertsFp4`][vllm.model_executor.layers.fused_moe.experts.cutlass_moe.CutlassExpertsFp4] |
 | cutlass_fp8 | standard,</br>batched | fp8 | A,T | silu, gelu | Y | Y | [`CutlassExpertsFp8`][vllm.model_executor.layers.fused_moe.experts.cutlass_moe.CutlassExpertsFp8],</br>[`CutlasBatchedExpertsFp8`][vllm.model_executor.layers.fused_moe.experts.cutlass_moe.CutlassBatchedExpertsFp8] |
 | flashinfer | standard | nvfp4,</br>fp8 | T | <sup>5</sup> | N | Y | [`FlashInferExperts`][vllm.model_executor.layers.fused_moe.experts.flashinfer_cutlass_moe.FlashInferExperts] |
+| flashinfer colonels | standard | BF16 (SM90/SM103),</br>FP8 (SM90) | N/A, G(128) | silu,</br>relu2_no_mul (BF16) | <sup>6</sup> | Y | [`FlashInferColonelsExperts`][vllm.model_executor.layers.fused_moe.experts.flashinfer_colonels_moe.FlashInferColonelsExperts] |
 | flashinfer cutedsl (batched) | batched | nvfp4,</br>mxfp8 | G(16),G(32) | silu | <sup>6</sup> | Y | [`FlashInferCuteDSLBatchedExperts`][vllm.model_executor.layers.fused_moe.experts.flashinfer_cutedsl_batched_moe.FlashInferCuteDSLBatchedExperts] |
 | flashinfer cutedsl (SM90) | standard | N/A | N/A | silu, gelu_tanh,</br>swigluoai,</br>situ,</br>relu2_no_mul | N | Y | [`FlashInferCuteDSLSm90Experts`][vllm.model_executor.layers.fused_moe.experts.flashinfer_cutedsl_sm90_moe.FlashInferCuteDSLSm90Experts] |
 | gpt oss triton | standard | N/A | N/A | <sup>5</sup> | Y | Y | [`triton_kernel_fused_experts`][vllm.model_executor.layers.fused_moe.experts.gpt_oss_triton_kernels_moe.triton_kernel_fused_experts],</br>[`OAITritonExperts`][vllm.model_executor.layers.fused_moe.experts.gpt_oss_triton_kernels_moe.OAITritonExperts] |
