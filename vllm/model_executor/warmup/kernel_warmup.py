@@ -26,6 +26,7 @@ from vllm.model_executor.warmup.cutedsl_warmup import cutedsl_warmup
 from vllm.model_executor.warmup.deep_gemm_warmup import deep_gemm_warmup
 from vllm.model_executor.warmup.flashinfer_autotune_cache import (
     get_flashinfer_mm_encoder_autotune_config,
+    reset_flashinfer_moe_winners,
     resolve_flashinfer_autotune_v2_root,
     resolve_rank_flashinfer_autotune_file,
     use_flashinfer_autotune_v2,
@@ -688,6 +689,8 @@ def flashinfer_autotune(runner: "GPUModelRunner", *, skip_attn: bool = False) ->
             )
 
         cache_hit = _load_shared_autotune_cache(cache_path, tuner, tune_group)
+        if cache_hit:
+            reset_flashinfer_moe_winners(runner.vllm_config)
         autotune_context = fi_utils.autotune(tune_mode=True, **autotune_kwargs)
 
     group = tune_group.cpu_group if tune_group.world_size > 1 else None

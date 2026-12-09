@@ -15,6 +15,7 @@ from vllm.config import (
     MultiModalConfig,
     ParallelConfig,
     VllmConfig,
+    get_layers_from_vllm_config,
     replace,
 )
 from vllm.config.utils import hash_config, hash_factors, normalize_value
@@ -212,6 +213,16 @@ def resolve_flashinfer_autotune_v2_root() -> Path | None:
     """
     override_dir = envs.VLLM_FLASHINFER_AUTOTUNE_CACHE_DIR
     return Path(override_dir).expanduser() if override_dir else None
+
+
+def reset_flashinfer_moe_winners(vllm_config: VllmConfig) -> None:
+    """Let loaded tactics supersede the winners cached during memory profiling."""
+    from vllm.model_executor.layers.fused_moe import MoERunner
+
+    for runner in get_layers_from_vllm_config(vllm_config, MoERunner).values():
+        layer = getattr(runner.routed_experts, "_colonels_layer", None)
+        if layer is not None:
+            layer.reset_winner()
 
 
 def sync_flashinfer_autotune_cache(

@@ -29,6 +29,7 @@ from vllm.model_executor.layers.quantization.utils.quant_utils import (
 )
 from vllm.platforms import current_platform
 from vllm.utils.flashinfer import has_flashinfer_colonels_moe
+from vllm.utils.func_utils import supports_kw
 
 if TYPE_CHECKING:
     from vllm.model_executor.layers.fused_moe import RoutedExperts
@@ -52,13 +53,17 @@ def prepare_colonels_weights(
 ):
     from flashinfer.fused_moe import ColonelsBf16Config, ColonelsFp8BlockConfig
 
-    # FlashInfer's canonical input has the up projection before the gate.
-    scales = {}
-    if activation.is_gated:
+    backend = ColonelsBf16Config if w13_scale is None else ColonelsFp8BlockConfig
+    options: dict[str, bool | torch.Tensor | None] = {}
+    if supports_kw(backend.prepare_weights, "gate_first", allow_var_kwargs=False):
+        options["gate_first"] = True
+    elif activation.is_gated:
+        # Older FlashInfer versions only accept [up, gate].
         w13 = swap_w13_to_w31(w13)
+        if w13_scale is not None:
+            w13_scale = swap_w13_to_w31(w13_scale)
     if w13_scale is not None:
-        scales = {"w1_scale": swap_w13_to_w31(w13_scale), "w2_scale": w2_scale}
-    backend = ColonelsFp8BlockConfig if scales else ColonelsBf16Config
+        options.update(w1_scale=w13_scale, w2_scale=w2_scale)
     e, h, i = w2.shape
     return backend.prepare_weights(
         w13,
@@ -67,7 +72,7 @@ def prepare_colonels_weights(
         hidden_size=h,
         intermediate_size=i,
         activation=_activation(activation),
-        **scales,
+        **options,
     )
 
 
@@ -114,8 +119,7 @@ class FlashInferColonelsExperts(mk.FusedMoEExpertsModular):
         )
 
     def process_weights_after_loading(self, layer: torch.nn.Module) -> None:
-        # FP8 reloads rebuild the experts. Captured graphs still use the
-        # original FlashInfer runner's routing workspace.
+        # Keep the tuned FlashInfer runner across FP8 weight reloads.
         previous = getattr(layer, "_colonels_layer", None)
         if (
             previous is not None
@@ -278,6 +282,7 @@ class FlashInferColonelsExperts(mk.FusedMoEExpertsModular):
             a1q_scale.T if a1q_scale is not None else None,
             ids.int(),
             scores.contiguous(),
+            output=output,
         )
         # Bind the live parameters, including replacements made by weight offload.
         weights = MoEWeightPack()
@@ -295,4 +300,6 @@ class FlashInferColonelsExperts(mk.FusedMoEExpertsModular):
         # Memory profiling can cache a heuristic before the autotuning pass.
         if self.layer.tuner.is_tuning_mode:
             self.layer.reset_winner()
-        output.copy_(self.layer(inputs, weights))
+        result = self.layer(inputs, weights)
+        if result is not output:
+            output.copy_(result)
