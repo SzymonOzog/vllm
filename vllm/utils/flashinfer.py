@@ -811,6 +811,21 @@ def has_flashinfer_localized_moe() -> bool:
 
 
 @functools.cache
+def has_flashinfer_colonels_moe() -> bool:
+    if not has_flashinfer():
+        return False
+    moe = _get_submodule("flashinfer.fused_moe")
+    return all(
+        hasattr(moe, name)
+        for name in (
+            "ColonelsBf16Config",
+            "ColonelsFp8BlockConfig",
+            "get_colonels_tactics",
+        )
+    )
+
+
+@functools.cache
 def has_flashinfer_cutedsl_moe_bf16() -> bool:
     """Return `True` if FlashInfer's SM90 CuTe-DSL unquantized fused MoE
     (`cute_dsl_fused_moe_bf16`) is available."""

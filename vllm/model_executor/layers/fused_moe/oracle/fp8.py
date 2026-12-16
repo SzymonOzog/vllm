@@ -50,6 +50,7 @@ class Fp8MoeBackend(Enum):
     # A registered platform backend; the selected experts class carries behavior.
     OOT = "OOT"
     FLASHINFER_TRTLLM = "FLASHINFER_TRTLLM"
+    FLASHINFER_COLONELS = "FLASHINFER_COLONELS"
     FLASHINFER_CUTLASS = "FLASHINFER_CUTLASS"
     FLASHINFER_MOE_EP_CUTEDSL = "FLASHINFER_MOE_EP_CUTEDSL"
     DEEPGEMM = "DEEPGEMM"
@@ -161,6 +162,13 @@ def backend_to_kernel_cls(
         )
 
         return [TrtLlmFp8ExpertsMonolithic, TrtLlmFp8ExpertsModular]
+
+    elif backend == Fp8MoeBackend.FLASHINFER_COLONELS:
+        from vllm.model_executor.layers.fused_moe.experts.flashinfer_colonels_moe import (  # noqa: E501
+            FlashInferColonelsExperts,
+        )
+
+        return [FlashInferColonelsExperts]
 
     elif backend == Fp8MoeBackend.FLASHINFER_CUTLASS:
         from vllm.model_executor.layers.fused_moe.experts.flashinfer_cutlass_moe import (  # noqa: E501
@@ -296,6 +304,7 @@ def _resolve_fp8_backend(
         "deep_gemm": Fp8MoeBackend.DEEPGEMM,
         "cutlass": Fp8MoeBackend.VLLM_CUTLASS,
         "flashinfer_trtllm": Fp8MoeBackend.FLASHINFER_TRTLLM,
+        "flashinfer_colonels": Fp8MoeBackend.FLASHINFER_COLONELS,
         "flashinfer_cutlass": Fp8MoeBackend.FLASHINFER_CUTLASS,
         "flashinfer_moe_ep_cutedsl": Fp8MoeBackend.FLASHINFER_MOE_EP_CUTEDSL,
         "marlin": Fp8MoeBackend.MARLIN,

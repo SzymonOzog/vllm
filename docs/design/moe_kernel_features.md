@@ -94,6 +94,12 @@ explicit AITER MoE request (`--moe-backend aiter` or
 
 As with the backends, some experts support applying topk weights on the input activations. The entries in the column in this table only apply to the non-modular experts.
 
+Select Colonels with `--moe-backend flashinfer_colonels` and a FlashInfer build that provides `ColonelsBf16Config` and `ColonelsFp8BlockConfig`.
+On SM103, BF16 Colonels accepts router logits directly for ungrouped renormalized softmax and single-group DeepSeekV3 routing with a correction bias when all experts are local.
+For other supported configurations, vLLM selects the experts and supplies their IDs and weights. Colonels performs the final reduction in both paths.
+The backend requires BF16 inputs, bias-free experts, at most 32 routes per token and at most 2048 local experts.
+Each tensor-parallel shard must support a prefill tactic. Keep FlashInfer autotuning enabled to select GEMV tactics for small decode batches.
+
 Most experts flavors include an equivalent modular interface which will be a subclass of `FusedMoEExpertsModular`.
 
 To be used with a particular `FusedMoEPrepareAndFinalizeModular` subclass, MoE kernels must have compatible activation formats, quantization types and quantization formats.
@@ -106,6 +112,7 @@ To be used with a particular `FusedMoEPrepareAndFinalizeModular` subclass, MoE k
 | cutlass_fp4 | standard,</br>batched | nvfp4 | A,T | silu | Y | Y | [`CutlassExpertsFp4`][vllm.model_executor.layers.fused_moe.experts.cutlass_moe.CutlassExpertsFp4] |
 | cutlass_fp8 | standard,</br>batched | fp8 | A,T | silu, gelu | Y | Y | [`CutlassExpertsFp8`][vllm.model_executor.layers.fused_moe.experts.cutlass_moe.CutlassExpertsFp8],</br>[`CutlasBatchedExpertsFp8`][vllm.model_executor.layers.fused_moe.experts.cutlass_moe.CutlassBatchedExpertsFp8] |
 | flashinfer | standard | nvfp4,</br>fp8 | T | <sup>5</sup> | N | Y | [`FlashInferExperts`][vllm.model_executor.layers.fused_moe.experts.flashinfer_cutlass_moe.FlashInferExperts] |
+| flashinfer colonels | standard | BF16 (SM90/SM103),</br>FP8 (SM90) | N/A, G(128) | silu,</br>relu2_no_mul (BF16) | <sup>6</sup> | Y | [`FlashInferColonelsExperts`][vllm.model_executor.layers.fused_moe.experts.flashinfer_colonels_moe.FlashInferColonelsExperts],</br>[`FlashInferColonelsExpertsMonolithic`][vllm.model_executor.layers.fused_moe.experts.flashinfer_colonels_moe.FlashInferColonelsExpertsMonolithic] (SM103 BF16, ungrouped renormalized softmax or single-group DeepSeekV3) |
 | flashinfer cutedsl (batched) | batched | nvfp4,</br>mxfp8 | G(16),G(32) | silu | <sup>6</sup> | Y | [`FlashInferCuteDSLBatchedExperts`][vllm.model_executor.layers.fused_moe.experts.flashinfer_cutedsl_batched_moe.FlashInferCuteDSLBatchedExperts] |
 | flashinfer cutedsl (SM90) | standard | N/A | N/A | silu, gelu_tanh,</br>swigluoai,</br>situ,</br>relu2_no_mul | N | Y | [`FlashInferCuteDSLSm90Experts`][vllm.model_executor.layers.fused_moe.experts.flashinfer_cutedsl_sm90_moe.FlashInferCuteDSLSm90Experts] |
 | gpt oss triton | standard | N/A | N/A | <sup>5</sup> | Y | Y | [`triton_kernel_fused_experts`][vllm.model_executor.layers.fused_moe.experts.gpt_oss_triton_kernels_moe.triton_kernel_fused_experts],</br>[`OAITritonExperts`][vllm.model_executor.layers.fused_moe.experts.gpt_oss_triton_kernels_moe.OAITritonExperts] |

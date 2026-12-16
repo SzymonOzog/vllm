@@ -214,6 +214,17 @@ def resolve_flashinfer_autotune_v2_root() -> Path | None:
     return Path(override_dir).expanduser() if override_dir else None
 
 
+def reset_flashinfer_moe_winners(runner: "GPUModelRunner") -> None:
+    """Discard heuristic MoELayer choices cached during memory profiling."""
+    from vllm.model_executor.layers.fused_moe.routed_experts import RoutedExperts
+
+    for module in runner.get_model().modules():
+        if isinstance(module, RoutedExperts):
+            layer = getattr(module, "_colonels_layer", None)
+            if layer is not None:
+                layer.reset_winner()
+
+
 def sync_flashinfer_autotune_cache(
     runner: "GPUModelRunner",
     group: "GroupCoordinator",

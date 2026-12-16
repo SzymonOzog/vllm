@@ -318,6 +318,9 @@ def FusedMoEFactory(
         rocm_aiter_enabled=rocm_aiter_ops.is_fused_moe_enabled() and is_act_and_mul,
     )
 
+    # Apply the scale exactly once, either to route weights or to the output.
+    router_scale = 1.0 if routed_scale_mode.scales_output else routed_scaling_factor
+
     # TODO(bnell): we should not have to create a router if the kernel is
     # monolithic.
     if router is None:
@@ -331,13 +334,7 @@ def FusedMoEFactory(
             topk_group=topk_group,
             custom_routing_function=custom_routing_function,
             scoring_func=scoring_func,
-            # When the runner applies the scale (routed_scale_mode.scales_output),
-            # we set the scaling factor to 1.0 here so it ends up being a nop.
-            # The member variable must be set in the same way as the router since
-            # some quantization methods can access it.
-            routed_scaling_factor=routed_scaling_factor
-            if not routed_scale_mode.scales_output
-            else 1.0,
+            routed_scaling_factor=router_scale,
             e_score_correction_bias=e_score_correction_bias,
             num_fused_shared_experts=num_fused_shared_experts,
             skip_padding=(skip_padding and moe_parallel_config.use_deepep_v2_kernels),
@@ -406,6 +403,9 @@ def FusedMoEFactory(
         device=vllm_config.device_config.device,
         routing_method=router.kernel_routing_method_type,
         has_hash_routing=hash_indices_table is not None,
+        requires_group_selection=use_grouped_topk
+        and (num_expert_group, topk_group) != (1, 1),
+        router_scale=router_scale,
         require_decomposed_backend=(
             not router.supports_monolithic_kernels
             or (
@@ -468,9 +468,7 @@ def FusedMoEFactory(
         topk_group=topk_group,
         custom_routing_function=custom_routing_function,
         scoring_func=scoring_func,
-        routed_scaling_factor=routed_scaling_factor
-        if not routed_scale_mode.scales_output
-        else 1.0,
+        routed_scaling_factor=router_scale,
         swiglu_limit=swiglu_limit,
         swiglu_alpha=swiglu_alpha,
         swiglu_beta=swiglu_beta,

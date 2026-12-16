@@ -1380,6 +1380,10 @@ class FusedMoEConfig:
     has_bias: bool = False
     is_lora_enabled: bool = False
     has_hash_routing: bool = False
+    # A single expert group still uses global top-k.
+    requires_group_selection: bool = False
+    # Scale applied to routing weights, excluding any output-side scale.
+    router_scale: float = 1.0
     # Routes are adjusted between routing and expert execution.
     require_decomposed_backend: bool = False
     # Monolithic routing must ignore selections outside the local expert range.
